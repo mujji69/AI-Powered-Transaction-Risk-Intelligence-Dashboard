@@ -1,3 +1,4 @@
+import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Transaction } from '../utils/mockData';
 import { X, Check, AlertTriangle, MapPin, Smartphone, CreditCard } from 'lucide-react';
@@ -18,6 +19,32 @@ export function TransactionModal({ transaction, onClose, onReview, onEscalate }:
     suspicious: 'text-amber-400 bg-amber-500/10',
     flagged: 'text-rose-400 bg-rose-500/10',
   };
+
+  const confidenceLabel = (() => {
+    if (transaction.status === 'normal') {
+      return transaction.confidence >= 75 ? 'High confidence normal' : 'Normal - monitor';
+    }
+    if (transaction.status === 'suspicious') {
+      return transaction.confidence >= 80 ? 'Suspicious - review required' : 'Suspicious - monitor closely';
+    }
+    return transaction.confidence >= 85 ? 'Flagged - immediate action' : 'Flagged - urgent review';
+  })();
+
+  const confidenceLabelStyle = (() => {
+    if (transaction.status === 'normal') {
+      return transaction.confidence >= 75
+        ? 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30'
+        : 'text-zinc-300 bg-zinc-700/40 border-zinc-600/50';
+    }
+    if (transaction.status === 'suspicious') {
+      return transaction.confidence >= 80
+        ? 'text-amber-300 bg-amber-500/10 border-amber-500/30'
+        : 'text-amber-200 bg-amber-500/5 border-amber-600/30';
+    }
+    return transaction.confidence >= 85
+      ? 'text-rose-300 bg-rose-500/10 border-rose-500/30'
+      : 'text-rose-200 bg-rose-500/5 border-rose-600/30';
+  })();
 
   return (
     <AnimatePresence>
@@ -108,6 +135,11 @@ export function TransactionModal({ transaction, onClose, onReview, onEscalate }:
                     'bg-emerald-500'
                   }`}
                 />
+              </div>
+              <div className="mt-3">
+                <span className={`inline-flex items-center px-2.5 py-1 rounded-md border text-xs ${confidenceLabelStyle}`}>
+                  {confidenceLabel}
+                </span>
               </div>
             </div>
 

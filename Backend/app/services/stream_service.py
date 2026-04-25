@@ -80,8 +80,13 @@ class StreamService:
             if training_df.empty:
                 raise ValueError("No valid rows to train model.")
             self.detection_service.train_from_dataframe(training_df)
+            self.detection_service.save_artifacts()
             self.detection_service.reset_runtime_state()
             return self.detection_service.get_model_status()
+
+    async def load_model_artifacts(self) -> dict[str, Any]:
+        async with self.lock:
+            return self.detection_service.load_artifacts()
 
     async def start(self) -> None:
         if self.running:

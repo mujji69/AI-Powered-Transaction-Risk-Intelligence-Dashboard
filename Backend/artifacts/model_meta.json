@@ -1,0 +1,34 @@
+{
+  "version": "mdl-367d25c3",
+  "mode": "supervised",
+  "ready": true,
+  "trained_rows": 1000,
+  "metrics": {
+    "status": "trained",
+    "mode": "supervised",
+    "rows": 1000,
+    "accuracy": 0.5,
+    "per_class": {
+      "normal": {
+        "precision": 0.6066,
+        "recall": 0.6549,
+        "f1": 0.6298
+      },
+      "suspicious": {
+        "precision": 0.3125,
+        "recall": 0.2885,
+        "f1": 0.3
+      },
+      "flagged": {
+        "precision": 0.3667,
+        "recall": 0.3143,
+        "f1": 0.3385
+      }
+    }
+  },
+  "label_order": [
+    "normal",
+    "suspicious",
+    "flagged"
+  ]
+}

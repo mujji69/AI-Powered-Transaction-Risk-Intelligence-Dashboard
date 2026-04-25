@@ -2,14 +2,38 @@ from __future__ import annotations
 
 import io
 import json
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Header, HTTPException, Request, UploadFile
 
+from app.config import settings
 from app.services.stream_service import stream_service
 
 router = APIRouter(prefix="/api", tags=["transactions"])
+
+
+def _require_admin_key(x_admin_key: str | None) -> None:
+    if not x_admin_key or x_admin_key != settings.admin_api_key:
+        raise HTTPException(status_code=401, detail="Unauthorized admin access.")
+
+
+def _mask_identifier(value: str | None, keep: int = 4) -> str:
+    if not value:
+        return "unknown"
+    if len(value) <= keep:
+        return "*" * len(value)
+    return ("*" * (len(value) - keep)) + value[-keep:]
+
+
+def _write_audit_event(event: dict[str, Any]) -> None:
+    audit_dir: Path = settings.audit_dir
+    audit_dir.mkdir(parents=True, exist_ok=True)
+    log_file = audit_dir / "events.jsonl"
+    with log_file.open("a", encoding="utf-8") as fp:
+        fp.write(json.dumps(event, ensure_ascii=True) + "\n")
 
 def _csv_to_rows(content: bytes) -> list[dict[str, Any]]:
     try:
@@ -107,7 +131,12 @@ async def import_json(payload: Any) -> dict[str, Any]:
 
 
 @router.post("/model/train/csv")
-async def train_model_csv(file: UploadFile = File(...)) -> dict[str, Any]:
+async def train_model_csv(
+    request: Request,
+    file: UploadFile = File(...),
+    x_admin_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_admin_key(x_admin_key)
     if not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Only CSV file is supported.")
     content = await file.read()
@@ -115,7 +144,28 @@ async def train_model_csv(file: UploadFile = File(...)) -> dict[str, Any]:
     try:
         status = await stream_service.train_model(rows)
     except ValueError as exc:
+        _write_audit_event(
+            {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "event": "model_train_csv_failed",
+                "source_ip": getattr(request.client, "host", "unknown"),
+                "dataset": _mask_identifier(file.filename),
+                "rows": len(rows),
+                "reason": str(exc),
+            }
+        )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _write_audit_event(
+        {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "event": "model_train_csv_success",
+            "source_ip": getattr(request.client, "host", "unknown"),
+            "dataset": _mask_identifier(file.filename),
+            "rows": len(rows),
+            "model_version": status.get("version"),
+            "model_mode": status.get("mode"),
+        }
+    )
     return {
         "message": "Model training completed.",
         "modelTrained": True,
@@ -126,7 +176,12 @@ async def train_model_csv(file: UploadFile = File(...)) -> dict[str, Any]:
 
 
 @router.post("/model/train/json")
-async def train_model_json(payload: Any) -> dict[str, Any]:
+async def train_model_json(
+    request: Request,
+    payload: Any,
+    x_admin_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_admin_key(x_admin_key)
     if isinstance(payload, str):
         try:
             payload = json.loads(payload)
@@ -138,7 +193,26 @@ async def train_model_json(payload: Any) -> dict[str, Any]:
     try:
         status = await stream_service.train_model(rows)
     except ValueError as exc:
+        _write_audit_event(
+            {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "event": "model_train_json_failed",
+                "source_ip": getattr(request.client, "host", "unknown"),
+                "rows": len(rows),
+                "reason": str(exc),
+            }
+        )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _write_audit_event(
+        {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "event": "model_train_json_success",
+            "source_ip": getattr(request.client, "host", "unknown"),
+            "rows": len(rows),
+            "model_version": status.get("version"),
+            "model_mode": status.get("mode"),
+        }
+    )
     return {
         "message": "Model training completed.",
         "modelTrained": True,

@@ -1,3 +1,4 @@
+import React from 'react';
 import { motion } from 'motion/react';
 import { Transaction } from '../utils/mockData';
 import { formatDistanceToNow } from 'date-fns';
@@ -28,6 +29,15 @@ export function TransactionRow({ transaction, onClick }: TransactionRowProps) {
   };
 
   const Icon = StatusIcon[transaction.status];
+  const rowSignal = (() => {
+    if (transaction.status === 'normal') {
+      return transaction.confidence >= 75 ? 'Stable' : 'Monitor';
+    }
+    if (transaction.status === 'suspicious') {
+      return 'Review';
+    }
+    return 'Action';
+  })();
 
   return (
     <motion.div
@@ -49,6 +59,9 @@ export function TransactionRow({ transaction, onClick }: TransactionRowProps) {
               <Icon className="w-3 h-3" />
               <span className="text-xs font-medium capitalize">{transaction.status}</span>
             </div>
+            <span className="px-2 py-0.5 rounded-md text-[10px] border border-zinc-700/70 bg-zinc-800/70 text-zinc-300">
+              {rowSignal}
+            </span>
           </div>
           <div className="flex items-center gap-2">
             <span className="text-zinc-400 text-sm">{transaction.channel}</span>

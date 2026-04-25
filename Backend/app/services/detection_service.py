@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import joblib
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import IsolationForest
@@ -72,6 +75,16 @@ class DetectionService:
         self.account_history: dict[str, list[dict[str, Any]]] = defaultdict(list)
         self.account_devices: dict[str, set[str]] = defaultdict(set)
         self.account_countries: dict[str, set[str]] = defaultdict(set)
+
+    def _artifact_paths(self) -> dict[str, Path]:
+        artifact_dir = settings.artifact_dir
+        return {
+            "dir": artifact_dir,
+            "supervised": artifact_dir / "supervised_model.pkl",
+            "unsupervised": artifact_dir / "unsupervised_model.pkl",
+            "scaler": artifact_dir / "scaler.pkl",
+            "meta": artifact_dir / "model_meta.json",
+        }
 
     def reset_runtime_state(self) -> None:
         self.account_history.clear()
@@ -176,6 +189,53 @@ class DetectionService:
             "note": "No valid supervised labels were provided; IsolationForest active.",
         }
         self.model_ready = True
+
+    def save_artifacts(self) -> dict[str, Any]:
+        paths = self._artifact_paths()
+        paths["dir"].mkdir(parents=True, exist_ok=True)
+        joblib.dump(self.supervised_model, paths["supervised"])
+        joblib.dump(self.unsupervised_model, paths["unsupervised"])
+        joblib.dump(self.scaler, paths["scaler"])
+        meta = {
+            "version": self.model_version,
+            "mode": self.model_mode,
+            "ready": self.model_ready,
+            "trained_rows": self.last_training_rows,
+            "metrics": self.model_metrics,
+            "label_order": self.label_order,
+        }
+        paths["meta"].write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        return {"saved": True, "artifactDir": str(paths["dir"]), "metaPath": str(paths["meta"])}
+
+    def load_artifacts(self) -> dict[str, Any]:
+        paths = self._artifact_paths()
+        if not paths["meta"].exists():
+            return {"loaded": False, "reason": "meta_not_found", "artifactDir": str(paths["dir"])}
+
+        meta = json.loads(paths["meta"].read_text(encoding="utf-8"))
+        if paths["supervised"].exists():
+            self.supervised_model = joblib.load(paths["supervised"])
+        if paths["unsupervised"].exists():
+            self.unsupervised_model = joblib.load(paths["unsupervised"])
+        if paths["scaler"].exists():
+            self.scaler = joblib.load(paths["scaler"])
+
+        self.model_version = str(meta.get("version", self.model_version))
+        self.model_mode = str(meta.get("mode", self.model_mode))
+        self.model_ready = bool(meta.get("ready", False))
+        self.last_training_rows = int(meta.get("trained_rows", 0))
+        self.model_metrics = meta.get("metrics", {})
+        loaded_label_order = meta.get("label_order")
+        if isinstance(loaded_label_order, list) and loaded_label_order:
+            self.label_order = [str(x) for x in loaded_label_order]
+
+        return {
+            "loaded": True,
+            "artifactDir": str(paths["dir"]),
+            "version": self.model_version,
+            "mode": self.model_mode,
+            "trained_rows": self.last_training_rows,
+        }
 
     def _country_for_tx(self, tx: dict[str, Any]) -> str:
         country = str(tx.get("country", "")).upper().strip()
@@ -337,8 +397,14 @@ class DetectionService:
         if not reason_texts and status != "normal":
             reason_texts.append("anomalous transaction pattern detected by model")
 
-        flag_reason = ", ".join(reason_texts) if reason_texts else None
-        flag_icon = RULE_ICONS.get(rule_reason_keys[0]) if rule_reason_keys else None
+        if status == "normal":
+            # Keep normal records noise-free in UI: only suspicious/flagged show detection reasons.
+            reason_texts = []
+            flag_reason = None
+            flag_icon = None
+        else:
+            flag_reason = ", ".join(reason_texts) if reason_texts else None
+            flag_icon = RULE_ICONS.get(rule_reason_keys[0]) if rule_reason_keys else None
 
         result = DetectionResult(
             status=status,
@@ -357,12 +423,17 @@ class DetectionService:
         return result, feature_row
 
     def get_model_status(self) -> dict[str, Any]:
+        paths = self._artifact_paths()
         return {
             "ready": self.model_ready,
             "mode": self.model_mode,
             "version": self.model_version,
             "trained_rows": self.last_training_rows,
             "metrics": self.model_metrics,
+            "artifacts": {
+                "directory": str(paths["dir"]),
+                "metaExists": paths["meta"].exists(),
+            },
         }
 
     def normalize_transaction(self, raw: dict[str, Any]) -> dict[str, Any]:

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic import BaseModel
 
 
@@ -20,6 +22,9 @@ class Settings(BaseModel):
         "peshawar",
         "quetta",
     }
+    artifact_dir: Path = Path(__file__).resolve().parents[1] / "artifacts"
+    audit_dir: Path = Path(__file__).resolve().parents[1] / "audit"
+    admin_api_key: str = "change-me-admin-key"
 
 
 settings = Settings()

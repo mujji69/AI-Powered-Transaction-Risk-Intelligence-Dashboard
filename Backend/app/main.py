@@ -10,6 +10,7 @@ from app.services.stream_service import stream_service
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    await stream_service.load_model_artifacts()
     await stream_service.start()
     yield
     await stream_service.stop()
