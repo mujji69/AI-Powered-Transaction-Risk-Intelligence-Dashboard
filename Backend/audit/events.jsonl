@@ -1,0 +1,1 @@
+{"timestamp": "2026-04-25T14:18:16.259052+00:00", "event": "model_train_csv_success", "source_ip": "127.0.0.1", "dataset": "***********************************.csv", "rows": 1000, "model_version": "mdl-6a14d279", "model_mode": "supervised"}

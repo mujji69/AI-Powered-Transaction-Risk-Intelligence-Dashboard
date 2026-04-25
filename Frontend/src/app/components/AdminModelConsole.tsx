@@ -47,6 +47,9 @@ export function AdminModelConsole() {
     try {
       const response = await fetch(`${API_BASE_URL}/api/model/train/csv`, {
         method: 'POST',
+        headers: {
+          'x-admin-key': accessCode,
+        },
         body: formData,
       });
       const payload = await response.json();
@@ -68,7 +71,10 @@ export function AdminModelConsole() {
       const payload = Array.isArray(parsed) ? parsed : [parsed];
       const response = await fetch(`${API_BASE_URL}/api/model/train/json`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-key': accessCode,
+        },
         body: JSON.stringify(payload),
       });
       const result = await response.json();

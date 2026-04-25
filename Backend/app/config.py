@@ -24,7 +24,7 @@ class Settings(BaseModel):
     }
     artifact_dir: Path = Path(__file__).resolve().parents[1] / "artifacts"
     audit_dir: Path = Path(__file__).resolve().parents[1] / "audit"
-    admin_api_key: str = "change-me-admin-key"
+    admin_api_key: str = "admin123"
 
 
 settings = Settings()
