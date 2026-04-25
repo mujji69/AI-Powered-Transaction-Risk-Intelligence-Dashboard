@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { Activity, AlertTriangle, TrendingUp, DollarSign, Shield, LogOut, RefreshCw, Trash2, Loader2, Inbox } from 'lucide-react';
 import { KPICard } from './components/KPICard';
@@ -13,6 +13,8 @@ import { toast } from 'sonner';
 import { Toaster } from 'sonner';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
+const MAX_TRANSACTIONS = 5000;
+const PAGE_SIZE = 50;
 
 function normalizeChannel(value: string): Channel {
   const key = (value || '').toUpperCase();
@@ -52,7 +54,7 @@ function mergeTransactions(existing: Transaction[], incoming: Transaction[]): Tr
   [...existing, ...incoming].forEach((tx) => byId.set(tx.id, tx));
   return Array.from(byId.values())
     .sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime())
-    .slice(0, 150);
+    .slice(0, MAX_TRANSACTIONS);
 }
 
 export default function App() {
@@ -66,11 +68,12 @@ export default function App() {
   const [isApiLoading, setIsApiLoading] = useState(false);
   const [isImportLoading, setIsImportLoading] = useState(false);
   const [hasLoadedData, setHasLoadedData] = useState(false);
+  const [page, setPage] = useState(1);
 
   const fetchTransactions = async (manual = false) => {
     setIsApiLoading(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/transactions?limit=150`);
+      const response = await fetch(`${API_BASE_URL}/api/transactions?limit=${MAX_TRANSACTIONS}`);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       const normalized = (data as any[]).map(normalizeTransaction);
@@ -116,6 +119,16 @@ export default function App() {
       return matchesSearch && matchesChannel && matchesStatus;
     });
   }, [transactions, searchTerm, selectedChannel, selectedStatus]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchTerm, selectedChannel, selectedStatus, transactions.length]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredTransactions.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageStartIndex = (safePage - 1) * PAGE_SIZE;
+  const pageEndIndex = pageStartIndex + PAGE_SIZE;
+  const paginatedTransactions = filteredTransactions.slice(pageStartIndex, pageEndIndex);
 
   const stats = useMemo(() => {
     const total = transactions.length;
@@ -345,7 +358,10 @@ export default function App() {
 
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-xl font-semibold text-white">Imported Transaction Feed</h2>
-              <span className="text-zinc-400 text-sm">{filteredTransactions.length} transactions</span>
+              <span className="text-zinc-400 text-sm">
+                Showing {filteredTransactions.length === 0 ? 0 : pageStartIndex + 1}-
+                {Math.min(pageEndIndex, filteredTransactions.length)} of {filteredTransactions.length}
+              </span>
             </div>
             {(isApiLoading || isImportLoading) && (
               <div className="mb-4 bg-zinc-900/60 border border-zinc-800/70 rounded-xl p-3 flex items-center gap-2 text-zinc-300">
@@ -356,8 +372,8 @@ export default function App() {
               </div>
             )}
             <div className="space-y-3 max-h-[800px] overflow-y-auto pr-2 custom-scrollbar">
-              {filteredTransactions.length > 0 ? (
-                filteredTransactions.map((transaction) => (
+              {paginatedTransactions.length > 0 ? (
+                paginatedTransactions.map((transaction) => (
                   <TransactionRow
                     key={transaction.id}
                     transaction={transaction}
@@ -376,6 +392,29 @@ export default function App() {
                 </div>
               )}
             </div>
+            {filteredTransactions.length > 0 && (
+              <div className="flex items-center justify-between pt-2">
+                <span className="text-zinc-500 text-xs">
+                  Page {safePage} of {totalPages}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+                    disabled={safePage === 1}
+                    className="bg-zinc-800/60 hover:bg-zinc-700 text-zinc-200 text-xs px-3 py-1.5 rounded-md disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    onClick={() => setPage((prev) => Math.min(totalPages, prev + 1))}
+                    disabled={safePage === totalPages}
+                    className="bg-zinc-800/60 hover:bg-zinc-700 text-zinc-200 text-xs px-3 py-1.5 rounded-md disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
