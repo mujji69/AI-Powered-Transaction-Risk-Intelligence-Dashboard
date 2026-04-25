@@ -8,7 +8,10 @@ from uuid import uuid4
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import IsolationForest
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score, precision_recall_fscore_support
 from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import train_test_split
 
 from app.config import settings
 from app.models.transaction import DetectionResult, TransactionOut
@@ -49,12 +52,23 @@ CHANNEL_NORMALIZATION = {
 class DetectionService:
     def __init__(self) -> None:
         self.scaler = StandardScaler()
-        self.model = IsolationForest(
+        self.unsupervised_model = IsolationForest(
             n_estimators=200,
             contamination=0.08,
             random_state=42,
         )
+        self.supervised_model = RandomForestClassifier(
+            n_estimators=300,
+            random_state=42,
+            class_weight="balanced_subsample",
+            min_samples_leaf=2,
+        )
+        self.label_order = ["normal", "suspicious", "flagged"]
         self.model_ready = False
+        self.model_mode = "unsupervised"
+        self.model_version = f"mdl-{uuid4().hex[:8]}"
+        self.model_metrics: dict[str, Any] = {}
+        self.last_training_rows = 0
         self.account_history: dict[str, list[dict[str, Any]]] = defaultdict(list)
         self.account_devices: dict[str, set[str]] = defaultdict(set)
         self.account_countries: dict[str, set[str]] = defaultdict(set)
@@ -64,14 +78,103 @@ class DetectionService:
         self.account_devices.clear()
         self.account_countries.clear()
 
+    @staticmethod
+    def _normalize_label(value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip().lower()
+        mapping = {
+            "normal": "normal",
+            "safe": "normal",
+            "0": "normal",
+            "suspicious": "suspicious",
+            "review": "suspicious",
+            "1": "suspicious",
+            "flagged": "flagged",
+            "fraud": "flagged",
+            "high_risk": "flagged",
+            "2": "flagged",
+        }
+        return mapping.get(text)
+
+    def build_training_dataframe(self, rows: list[dict[str, Any]]) -> pd.DataFrame:
+        normalized_rows = []
+        labels: list[str | None] = []
+        for raw in rows:
+            tx = self.normalize_transaction(raw)
+            normalized_rows.append(tx)
+            label = self._normalize_label(raw.get("label"))
+            if label is None:
+                label = self._normalize_label(raw.get("status"))
+            labels.append(label)
+        df = pd.DataFrame(normalized_rows)
+        if labels:
+            df["label"] = labels
+        return df
+
     def train_from_dataframe(self, df: pd.DataFrame) -> None:
         features = engineer_training_features(df)
         if features.empty:
             self.model_ready = False
+            self.model_metrics = {"status": "no_features"}
             return
+        self.last_training_rows = len(features)
+        self.model_version = f"mdl-{uuid4().hex[:8]}"
+
+        labels = None
+        if "label" in df.columns:
+            labels = df["label"].map(self._normalize_label)
+            labels = labels[labels.notna()]
+            if len(labels) != len(features):
+                # Align feature rows with non-null labels only.
+                valid_idx = df["label"].map(self._normalize_label).notna().values
+                features = features.loc[valid_idx]
+                labels = labels.reset_index(drop=True)
+
+        if labels is not None and not labels.empty and labels.nunique() >= 2:
+            x = features.values
+            y = labels.values
+            try:
+                x_train, x_test, y_train, y_test = train_test_split(
+                    x, y, test_size=0.2, random_state=42, stratify=y
+                )
+                self.supervised_model.fit(x_train, y_train)
+                y_pred = self.supervised_model.predict(x_test)
+                accuracy = float(accuracy_score(y_test, y_pred))
+                precision, recall, f1, _ = precision_recall_fscore_support(
+                    y_test, y_pred, labels=self.label_order, average=None, zero_division=0
+                )
+                self.model_metrics = {
+                    "status": "trained",
+                    "mode": "supervised",
+                    "rows": len(features),
+                    "accuracy": round(accuracy, 4),
+                    "per_class": {
+                        label: {
+                            "precision": round(float(precision[i]), 4),
+                            "recall": round(float(recall[i]), 4),
+                            "f1": round(float(f1[i]), 4),
+                        }
+                        for i, label in enumerate(self.label_order)
+                    },
+                }
+                self.model_mode = "supervised"
+                self.model_ready = True
+                return
+            except ValueError:
+                # Not enough class samples for stratified split; continue with unsupervised fallback.
+                pass
+
         x = features.values
         x_scaled = self.scaler.fit_transform(x)
-        self.model.fit(x_scaled)
+        self.unsupervised_model.fit(x_scaled)
+        self.model_mode = "unsupervised"
+        self.model_metrics = {
+            "status": "trained",
+            "mode": "unsupervised",
+            "rows": len(features),
+            "note": "No valid supervised labels were provided; IsolationForest active.",
+        }
         self.model_ready = True
 
     def _country_for_tx(self, tx: dict[str, Any]) -> str:
@@ -178,11 +281,33 @@ class DetectionService:
     def _ml_score(self, feature_row: dict[str, float]) -> float:
         if not self.model_ready:
             return 30.0
+        if self.model_mode == "supervised":
+            x = np.array([list(feature_row.values())], dtype=float)
+            probs = self.supervised_model.predict_proba(x)[0]
+            classes = list(self.supervised_model.classes_)
+            prob_map = {cls: float(probs[i]) for i, cls in enumerate(classes)}
+            p_normal = prob_map.get("normal", 0.0)
+            p_suspicious = prob_map.get("suspicious", 0.0)
+            p_flagged = prob_map.get("flagged", 0.0)
+            return round((p_suspicious * 60.0) + (p_flagged * 100.0) + (p_normal * 5.0), 2)
         x = np.array([list(feature_row.values())], dtype=float)
         x_scaled = self.scaler.transform(x)
-        raw = float(self.model.decision_function(x_scaled)[0])
+        raw = float(self.unsupervised_model.decision_function(x_scaled)[0])
         clipped = max(-0.5, min(0.5, raw))
         return round(((0.5 - clipped) / 1.0) * 100.0, 2)
+
+    def _supervised_status_confidence(
+        self, feature_row: dict[str, float]
+    ) -> tuple[str | None, float | None]:
+        if not self.model_ready or self.model_mode != "supervised":
+            return None, None
+        x = np.array([list(feature_row.values())], dtype=float)
+        probs = self.supervised_model.predict_proba(x)[0]
+        classes = list(self.supervised_model.classes_)
+        best_idx = int(np.argmax(probs))
+        label = str(classes[best_idx])
+        confidence = round(float(probs[best_idx]) * 100.0, 2)
+        return label, confidence
 
     def analyze_transaction(self, tx: dict[str, Any]) -> tuple[DetectionResult, dict[str, Any]]:
         account_id = tx["account_id"]
@@ -202,6 +327,11 @@ class DetectionService:
         risk_score = round(blend_scores(rule_score, ml_score), 2)
         status = classify_risk(risk_score)
         confidence = round(confidence_from_score(risk_score, status), 2)
+        model_status, model_confidence = self._supervised_status_confidence(feature_row)
+        if model_status in {"normal", "suspicious", "flagged"}:
+            status = model_status
+            if model_confidence is not None:
+                confidence = max(confidence, model_confidence)
 
         reason_texts = [k.replace("_", " ") for k in rule_reason_keys]
         if not reason_texts and status != "normal":
@@ -225,6 +355,15 @@ class DetectionService:
         self.account_countries[account_id].add(self._country_for_tx(tx))
 
         return result, feature_row
+
+    def get_model_status(self) -> dict[str, Any]:
+        return {
+            "ready": self.model_ready,
+            "mode": self.model_mode,
+            "version": self.model_version,
+            "trained_rows": self.last_training_rows,
+            "metrics": self.model_metrics,
+        }
 
     def normalize_transaction(self, raw: dict[str, Any]) -> dict[str, Any]:
         ts = raw.get("timestamp")

@@ -53,14 +53,14 @@ class StreamService:
         self,
         rows: list[dict[str, Any]],
         prepend: bool = True,
-        train_model: bool = True,
+        train_model: bool = False,
     ) -> list[TransactionOut]:
         analyzed: list[TransactionOut] = []
         async with self.lock:
             normalized_rows = [self.detection_service.normalize_transaction(raw) for raw in rows]
 
             if train_model and normalized_rows:
-                training_df = pd.DataFrame(normalized_rows)
+                training_df = self.detection_service.build_training_dataframe(rows)
                 self.detection_service.train_from_dataframe(training_df)
                 self.detection_service.reset_runtime_state()
 
@@ -73,6 +73,15 @@ class StreamService:
                 analyzed.append(out)
                 self.transactions.appendleft(out) if prepend else self.transactions.append(out)
         return analyzed
+
+    async def train_model(self, rows: list[dict[str, Any]]) -> dict[str, Any]:
+        async with self.lock:
+            training_df = self.detection_service.build_training_dataframe(rows)
+            if training_df.empty:
+                raise ValueError("No valid rows to train model.")
+            self.detection_service.train_from_dataframe(training_df)
+            self.detection_service.reset_runtime_state()
+            return self.detection_service.get_model_status()
 
     async def start(self) -> None:
         if self.running:
@@ -159,6 +168,10 @@ class StreamService:
         channels = sorted({row.channel for row in rows})
         statuses = ["normal", "suspicious", "flagged"]
         return {"channels": channels, "statuses": statuses}
+
+    async def model_status(self) -> dict[str, Any]:
+        async with self.lock:
+            return self.detection_service.get_model_status()
 
 
 stream_service = StreamService()

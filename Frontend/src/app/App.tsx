@@ -7,6 +7,7 @@ import { AlertCard } from './components/AlertCard';
 import { TransactionModal } from './components/TransactionModal';
 import { FilterSidebar } from './components/FilterSidebar';
 import { DataImport } from './components/DataImport';
+import { AdminModelConsole } from './components/AdminModelConsole';
 import { Transaction, Channel } from './utils/mockData';
 import { toast } from 'sonner';
 import { Toaster } from 'sonner';
@@ -55,6 +56,7 @@ function mergeTransactions(existing: Transaction[], incoming: Transaction[]): Tr
 }
 
 export default function App() {
+  const isAdminEndpoint = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -181,6 +183,15 @@ export default function App() {
     setSelectedTransaction(null);
     toast.success('Dashboard data cleared');
   };
+
+  if (isAdminEndpoint) {
+    return (
+      <>
+        <Toaster position="top-right" theme="dark" />
+        <AdminModelConsole />
+      </>
+    );
+  }
 
   if (!isLoggedIn) {
     return (

@@ -13,7 +13,7 @@ interface DataImportProps {
 export function DataImport({ onImport, onLoadingChange }: DataImportProps) {
   const [jsonText, setJsonText] = useState('');
   const [fileName, setFileName] = useState('');
-  const [isImporting, setIsImporting] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
 
   const normalizeTransaction = (raw: any): Transaction => ({
     id: raw.id,
@@ -29,25 +29,39 @@ export function DataImport({ onImport, onLoadingChange }: DataImportProps) {
     flagIcon: raw.flagIcon,
   });
 
+  const runCsvAction = async (file: File) => {
+    const endpoint = '/api/import/csv';
+    const actionLabel = 'import CSV';
+    const formData = new FormData();
+    formData.append('file', file);
+    const response = await fetch(`${API_BASE_URL}${endpoint}`, { method: 'POST', body: formData });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload?.detail || `Failed to ${actionLabel}`);
+    return payload;
+  };
+
+  const runJsonAction = async (payload: unknown) => {
+    const endpoint = '/api/import/json';
+    const actionLabel = 'import JSON';
+    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result?.detail || `Failed to ${actionLabel}`);
+    return result;
+  };
+
   const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
 
     setFileName(file.name);
-    setIsImporting(true);
+    setIsProcessing(true);
     onLoadingChange?.(true);
-    const formData = new FormData();
-    formData.append('file', file);
-
-    fetch(`${API_BASE_URL}/api/import/csv`, {
-      method: 'POST',
-      body: formData,
-    })
-      .then(async (response) => {
-        const payload = await response.json();
-        if (!response.ok) {
-          throw new Error(payload?.detail || 'Failed to import CSV');
-        }
+    runCsvAction(file)
+      .then((payload) => {
         const imported = (payload.transactions || []).map(normalizeTransaction);
         onImport(imported);
         toast.success(`Imported ${payload.count ?? imported.length} transactions from CSV`);
@@ -55,10 +69,10 @@ export function DataImport({ onImport, onLoadingChange }: DataImportProps) {
         event.target.value = '';
       })
       .catch((error) => {
-        toast.error(error?.message || 'Failed to import CSV file');
+        toast.error(error?.message || 'Failed to process CSV file');
       })
       .finally(() => {
-        setIsImporting(false);
+        setIsProcessing(false);
         onLoadingChange?.(false);
       });
   };
@@ -69,35 +83,27 @@ export function DataImport({ onImport, onLoadingChange }: DataImportProps) {
     try {
       const data = JSON.parse(jsonText);
       const payload = Array.isArray(data) ? data : [data];
-      setIsImporting(true);
+      setIsProcessing(true);
       onLoadingChange?.(true);
 
-      fetch(`${API_BASE_URL}/api/import/json`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-        .then(async (response) => {
-          const responsePayload = await response.json();
-          if (!response.ok) {
-            throw new Error(responsePayload?.detail || 'Failed to import JSON');
-          }
+      runJsonAction(payload)
+        .then((responsePayload) => {
           const imported = (responsePayload.transactions || []).map(normalizeTransaction);
           onImport(imported);
           toast.success(`Imported ${responsePayload.count ?? imported.length} transactions from JSON`);
           setJsonText('');
         })
         .catch((error) => {
-          toast.error(error?.message || 'Failed to import JSON');
+          toast.error(error?.message || 'Failed to process JSON');
         })
         .finally(() => {
-          setIsImporting(false);
+          setIsProcessing(false);
           onLoadingChange?.(false);
         });
     } catch (error) {
       toast.error('Invalid JSON format');
       console.error(error);
-      setIsImporting(false);
+      setIsProcessing(false);
       onLoadingChange?.(false);
     }
   };
@@ -124,7 +130,7 @@ export function DataImport({ onImport, onLoadingChange }: DataImportProps) {
               type="file"
               accept=".csv"
               onChange={handleFileUpload}
-              disabled={isImporting}
+              disabled={isProcessing}
               className="hidden"
             />
           </label>
@@ -139,15 +145,15 @@ export function DataImport({ onImport, onLoadingChange }: DataImportProps) {
             <textarea
               value={jsonText}
               onChange={(e) => setJsonText(e.target.value)}
-              placeholder='{"accountId": "PKR123456", "amount": 10000, "status": "flagged"}'
+              placeholder='{"accountId":"PKR123456","amount":10000,"status":"flagged"}'
               className="w-full h-24 bg-zinc-800/50 border border-zinc-700/50 rounded-xl px-4 py-3 text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500/50 focus:ring-2 focus:ring-blue-500/20 transition-all font-mono text-sm resize-none"
             />
             <button
               onClick={handleJsonImport}
-              disabled={!jsonText.trim() || isImporting}
+              disabled={!jsonText.trim() || isProcessing}
               className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-zinc-800 disabled:text-zinc-600 disabled:cursor-not-allowed text-white rounded-xl py-2.5 font-medium transition-all"
             >
-              {isImporting ? (
+              {isProcessing ? (
                 <span className="inline-flex items-center gap-2">
                   <Loader2 className="w-4 h-4 animate-spin" />
                   Importing...
